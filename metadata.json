@@ -1,0 +1,5 @@
+{
+  "name": "MangaTranslatr",
+  "description": "Instantly translate Japanese manga pages to Chinese by pasting screenshots. Preserves the artwork while overlaying translated text.",
+  "requestFramePermissions": []
+}
