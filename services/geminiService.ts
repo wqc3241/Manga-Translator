@@ -98,17 +98,43 @@ export const analyzeMangaPage = async (base64Image: string): Promise<Translation
 
     const rawData = JSON.parse(jsonText);
     
-    return rawData.map((item: any, index: number) => ({
-      id: `bubble-${index}-${Date.now()}`,
-      originalText: item.original_japanese,
-      translatedText: item.translated_chinese,
-      box: {
-        ymin: item.ymin,
-        xmin: item.xmin,
-        ymax: item.ymax,
-        xmax: item.xmax,
-      },
-    }));
+    return rawData.map((item: any, index: number) => {
+      let { ymin, xmin, ymax, xmax } = item;
+      
+      // --- Coordinate Sanitization Logic ---
+      
+      // 1. Normalize 0-1000 scale to 0-1
+      // Gemini sometimes returns integers (e.g. 500) despite instructions.
+      // If any coordinate is > 1.0, we assume it's on a 1000 scale (standard for object detection).
+      const coords = [ymin, xmin, ymax, xmax];
+      if (coords.some(c => c > 1.0)) {
+        ymin /= 1000;
+        xmin /= 1000;
+        ymax /= 1000;
+        xmax /= 1000;
+      }
+
+      // 2. Fix inverted coordinates (min > max)
+      if (ymin > ymax) [ymin, ymax] = [ymax, ymin];
+      if (xmin > xmax) [xmin, xmax] = [xmax, xmin];
+
+      // 3. Clamp to valid 0-1 range to prevent off-screen rendering
+      ymin = Math.max(0, Math.min(1, ymin));
+      xmin = Math.max(0, Math.min(1, xmin));
+      ymax = Math.max(0, Math.min(1, ymax));
+      xmax = Math.max(0, Math.min(1, xmax));
+
+      // 4. Ensure minimum size (prevent 0x0 boxes)
+      if (ymax - ymin < 0.01) ymax = ymin + 0.02;
+      if (xmax - xmin < 0.01) xmax = xmin + 0.02;
+
+      return {
+        id: `bubble-${index}-${Date.now()}`,
+        originalText: item.original_japanese,
+        translatedText: item.translated_chinese,
+        box: { ymin, xmin, ymax, xmax },
+      };
+    });
 
   } catch (error) {
     console.error("Error analyzing manga:", error);

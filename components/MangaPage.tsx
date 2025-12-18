@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { X, AlertCircle, CheckCircle2, Clock } from 'lucide-react';
+import { X, AlertCircle, CheckCircle2, Clock, RefreshCw } from 'lucide-react';
 import { GalleryItem, TranslationItem } from '../types';
 import { BubbleOverlay } from './BubbleOverlay';
 import { LoadingSpinner } from './LoadingSpinner';
@@ -7,11 +7,12 @@ import { LoadingSpinner } from './LoadingSpinner';
 interface MangaPageProps {
   item: GalleryItem;
   onDelete: (id: string) => void;
+  onRetry: (id: string) => void;
   onUpdateBubble: (galleryId: string, bubbleId: string, updates: Partial<TranslationItem>) => void;
   globalFontScale: number;
 }
 
-export const MangaPage: React.FC<MangaPageProps> = ({ item, onDelete, onUpdateBubble, globalFontScale }) => {
+export const MangaPage: React.FC<MangaPageProps> = ({ item, onDelete, onRetry, onUpdateBubble, globalFontScale }) => {
   // We need to track the *rendered* dimensions of the image, not the natural dimensions.
   // This ensures that the mouse drag delta (in pixels) corresponds 1:1 with the overlay movement (in percentage converted back to pixels).
   const [renderedBounds, setRenderedBounds] = useState<{ width: number; height: number } | null>(null);
@@ -50,6 +51,8 @@ export const MangaPage: React.FC<MangaPageProps> = ({ item, onDelete, onUpdateBu
     };
   }, [item.src]);
 
+  const canRetry = item.status === 'error' || item.status === 'complete';
+
   return (
     <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden mb-8 animate-in slide-in-from-top-4 duration-500">
       {/* Header Bar */}
@@ -79,26 +82,40 @@ export const MangaPage: React.FC<MangaPageProps> = ({ item, onDelete, onUpdateBu
              </span>
           )}
         </div>
-        <button 
-          onClick={() => onDelete(item.id)}
-          className="p-1 hover:bg-slate-200 rounded-full text-slate-400 hover:text-red-500 transition-colors"
-        >
-          <X className="w-4 h-4" />
-        </button>
+        
+        <div className="flex items-center gap-1">
+          {canRetry && (
+            <button
+              onClick={() => onRetry(item.id)}
+              className="p-1.5 hover:bg-slate-200 rounded-full text-slate-400 hover:text-indigo-600 transition-colors mr-1"
+              title="重新翻译"
+            >
+              <RefreshCw className="w-4 h-4" />
+            </button>
+          )}
+          <button 
+            onClick={() => onDelete(item.id)}
+            className="p-1.5 hover:bg-slate-200 rounded-full text-slate-400 hover:text-red-500 transition-colors"
+            title="删除"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       {/* Image Area */}
-      <div className="relative min-h-[200px] bg-slate-100 flex items-center justify-center p-4">
+      <div className="relative min-h-[200px] bg-slate-100 flex items-center justify-center">
         {/* 
-          Wrapper: display:inline-block ensures the div shrinks to fit the image width.
-          position:relative ensures overlays (absolute) are positioned relative to this wrapper (and thus the image).
+          Container: Changed to w-full to ensure it fills the 1.5x wider container.
+          Removed 'inline-block' so it behaves like a layout block that follows the container's width.
         */}
-        <div className="relative inline-block">
+        <div className="relative w-full">
             <img 
               ref={imageRef}
               src={item.src} 
               alt="Manga" 
-              className="max-w-full max-h-[85vh] object-contain block" // block removes inline spacing
+              // Changed: Use w-full and remove max-h limit to let the image grow to fill the 1.5x width
+              className="w-full h-auto block" 
               onLoad={updateDimensions}
             />
             
@@ -115,14 +132,14 @@ export const MangaPage: React.FC<MangaPageProps> = ({ item, onDelete, onUpdateBu
             ))}
         </div>
 
-        {/* Loading Overlay (Covering the whole area including padding) */}
+        {/* Loading Overlay */}
         {item.status === 'analyzing' && (
           <div className="absolute inset-0 bg-white/50 backdrop-blur-[1px] flex items-center justify-center z-20">
              <LoadingSpinner />
           </div>
         )}
         
-        {/* Queued Overlay (Optional: Lighter overlay for queued items) */}
+        {/* Queued Overlay */}
         {item.status === 'queued' && (
           <div className="absolute inset-0 bg-white/30 flex items-center justify-center z-20">
              <div className="bg-white/80 backdrop-blur-sm px-4 py-2 rounded-full shadow-sm text-slate-500 flex items-center gap-2">

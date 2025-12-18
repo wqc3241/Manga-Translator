@@ -4,19 +4,50 @@ import { analyzeMangaPage } from './services/geminiService';
 import { GalleryItem, TranslationItem } from './types';
 import { MangaPage } from './components/MangaPage';
 
+const STORAGE_KEY = 'manga_translatr_gallery';
+
 const App: React.FC = () => {
-  const [gallery, setGallery] = useState<GalleryItem[]>([]);
+  // Initialize from localStorage
+  const [gallery, setGallery] = useState<GalleryItem[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      return saved ? JSON.parse(saved) : [];
+    } catch (e) {
+      console.error("Failed to load gallery from storage", e);
+      return [];
+    }
+  });
+
   const [globalFontScale, setGlobalFontScale] = useState(1);
-  
-  // Queue system for API rate limit management
   const [queue, setQueue] = useState<{id: string; src: string}[]>([]);
   const [activeCount, setActiveCount] = useState(0);
 
+  // Sync gallery to localStorage whenever it changes
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(gallery));
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'QuotaExceededError') {
+        console.warn("Storage quota exceeded. Some history might not be saved.");
+      }
+    }
+  }, [gallery]);
+
+  // Recovery: On mount, re-queue any items that were left unfinished
+  useEffect(() => {
+    const pendingItems = gallery
+      .filter(item => item.status === 'queued' || item.status === 'analyzing')
+      .map(item => ({ id: item.id, src: item.src }));
+    
+    if (pendingItems.length > 0) {
+      setQueue(prev => [...prev, ...pendingItems]);
+    }
+  }, []); // Run once on mount
+
   // Core processing logic separated from UI
   const processItem = useCallback(async (id: string, base64: string) => {
-    // Update status to analyzing
     setGallery(prev => prev.map(item => 
-      item.id === id ? { ...item, status: 'analyzing' } : item
+      item.id === id ? { ...item, status: 'analyzing', errorMessage: undefined } : item
     ));
 
     try {
@@ -45,14 +76,10 @@ const App: React.FC = () => {
   // Queue Processor
   useEffect(() => {
     const processNext = async () => {
-      // Limit concurrency to 2 to be safe with rate limits
       if (queue.length > 0 && activeCount < 2) {
         const nextItem = queue[0];
-        
-        // Remove from queue and increment active count
         setQueue(prev => prev.slice(1));
         setActiveCount(prev => prev + 1);
-        
         try {
           await processItem(nextItem.id, nextItem.src);
         } finally {
@@ -60,7 +87,6 @@ const App: React.FC = () => {
         }
       }
     };
-
     processNext();
   }, [queue, activeCount, processItem]);
 
@@ -74,23 +100,30 @@ const App: React.FC = () => {
         id: newId,
         src: result,
         translations: [],
-        status: 'queued', // Start as queued
+        status: 'queued',
         timestamp: Date.now()
       };
 
-      // Add to top of list
       setGallery(prev => [newItem, ...prev]);
-      
-      // Add to processing queue
       setQueue(prev => [...prev, { id: newId, src: result }]);
     };
     reader.readAsDataURL(file);
   };
 
+  const handleRetry = (id: string) => {
+    const item = gallery.find(i => i.id === id);
+    if (!item) return;
+    if (item.status === 'queued' || item.status === 'analyzing') return;
+
+    setGallery(prev => prev.map(g => 
+      g.id === id ? { ...g, status: 'queued', translations: [], errorMessage: undefined } : g
+    ));
+    setQueue(prev => [...prev, { id: item.id, src: item.src }]);
+  };
+
   const handlePaste = useCallback((e: ClipboardEvent) => {
     const items = e.clipboardData?.items;
     if (!items) return;
-
     for (const item of items) {
       if (item.type.indexOf('image') !== -1) {
         const file = item.getAsFile();
@@ -107,7 +140,6 @@ const App: React.FC = () => {
 
   const handleDelete = (id: string) => {
     setGallery(prev => prev.filter(item => item.id !== id));
-    // Also remove from queue if it hasn't started yet
     setQueue(prev => prev.filter(item => item.id !== id));
   };
 
@@ -130,7 +162,6 @@ const App: React.FC = () => {
     });
   };
 
-  // Global paste listener
   useEffect(() => {
     window.addEventListener('paste', handlePaste as unknown as EventListener);
     return () => window.removeEventListener('paste', handlePaste as unknown as EventListener);
@@ -138,9 +169,8 @@ const App: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans selection:bg-indigo-100 selection:text-indigo-900">
-      {/* Header */}
       <header className="sticky top-0 z-50 bg-white/80 backdrop-blur-md border-b border-slate-200 shadow-sm">
-        <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
+        <div className="max-w-[1400px] mx-auto px-4 h-16 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Sparkles className="w-6 h-6 text-indigo-600" />
             <h1 className="text-xl font-bold bg-gradient-to-r from-indigo-600 to-violet-600 bg-clip-text text-transparent hidden sm:block">
@@ -149,7 +179,6 @@ const App: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-3 sm:gap-6">
-            {/* Global Font Control */}
             <div className="flex items-center gap-2 bg-slate-100/80 rounded-lg p-1 border border-slate-200">
               <div className="px-2 text-slate-400">
                 <Type className="w-4 h-4" />
@@ -188,7 +217,7 @@ const App: React.FC = () => {
                      if (e.target.files) {
                        Array.from(e.target.files).forEach(addImage);
                      }
-                     e.target.value = ''; // Reset
+                     e.target.value = '';
                    }}
                  />
                </label>
@@ -197,10 +226,7 @@ const App: React.FC = () => {
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="max-w-4xl mx-auto p-4 md:p-8 min-h-[calc(100vh-4rem)]">
-        
-        {/* Empty State */}
+      <main className="max-w-[1400px] mx-auto p-4 md:p-8 min-h-[calc(100vh-4rem)]">
         {gallery.length === 0 && (
           <div 
             className="h-[60vh] border-4 border-dashed border-slate-200 rounded-3xl flex flex-col items-center justify-center bg-white hover:border-indigo-300 hover:bg-slate-50 transition-all cursor-pointer group animate-in fade-in zoom-in duration-500"
@@ -212,7 +238,7 @@ const App: React.FC = () => {
               <Upload className="w-10 h-10 text-indigo-500" />
             </div>
             <h2 className="text-2xl font-bold text-slate-700 mb-2">拖放或粘贴漫画截图</h2>
-            <p className="text-slate-400 mb-8">支持批量处理 • 自动队列翻译</p>
+            <p className="text-slate-400 mb-8">数据将保存在本地浏览器中</p>
             
             <button className="px-6 py-3 bg-indigo-600 text-white rounded-xl font-medium shadow-lg shadow-indigo-200 hover:bg-indigo-700 hover:shadow-indigo-300 transition-all flex items-center gap-2 pointer-events-none">
               <FileUp className="w-5 h-5" />
@@ -231,26 +257,35 @@ const App: React.FC = () => {
           </div>
         )}
 
-        {/* Gallery Feed */}
         <div className="space-y-8">
            {gallery.map((item) => (
              <MangaPage 
                key={item.id} 
                item={item} 
                onDelete={handleDelete}
+               onRetry={handleRetry}
                onUpdateBubble={handleUpdateBubble}
                globalFontScale={globalFontScale}
              />
            ))}
         </div>
         
-        {/* Footer Hint when list is not empty */}
         {gallery.length > 0 && (
           <div className="text-center text-slate-400 text-sm mt-12 pb-8">
             <p>继续粘贴或拖拽图片以添加到列表</p>
+            <button 
+              onClick={() => {
+                if (window.confirm("确定要清空所有历史记录吗？")) {
+                  setGallery([]);
+                  localStorage.removeItem(STORAGE_KEY);
+                }
+              }}
+              className="mt-4 text-slate-300 hover:text-red-400 transition-colors"
+            >
+              清空历史
+            </button>
           </div>
         )}
-
       </main>
     </div>
   );
